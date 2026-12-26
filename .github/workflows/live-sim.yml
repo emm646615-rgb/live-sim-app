@@ -213,30 +213,28 @@ jobs:
           done
           cat gate.log; exit 1
 
-      # Step 7: Open Cloudflare tunnel and publish stream URL to GitHub commit status
-      - name: Open Cloudflare Tunnel
+      # Step 7: Open localhost.run SSH tunnel and publish stream URL to GitHub commit status
+      - name: Open Stream Tunnel
         timeout-minutes: 10
         id: tunnel
         env:
           GATE_TOKEN: ${{ inputs.gate_token }}
         run: |
           set -euo pipefail
-          curl -fsSL -o cloudflared.tgz \
-            https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-arm64.tgz
-          tar -xzf cloudflared.tgz
-          chmod +x cloudflared
-
-          nohup ./cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$GATE_PORT" \
-            --logfile cloudflared.log > /dev/null 2>&1 &
+          rm -f lhr.log
+          nohup ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
+            -o ExitOnForwardFailure=yes \
+            -R 80:localhost:$GATE_PORT nokey@localhost.run > lhr.log 2>&1 &
           disown
 
           TUNNEL=""
-          for _ in $(seq 1 60); do
-            TUNNEL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' cloudflared.log 2>/dev/null | head -1 || true)
+          for _ in $(seq 1 45); do
+            TUNNEL=$(grep -Eo 'https://[a-z0-9.-]+\.lhr\.life' lhr.log 2>/dev/null | head -1 || true)
             [ -n "$TUNNEL" ] && break
             sleep 2
           done
-          [ -n "$TUNNEL" ] || { echo "cloudflared failed to report tunnel URL"; tail -50 cloudflared.log; exit 1; }
+          [ -n "$TUNNEL" ] || { echo "ssh tunnel failed to report tunnel URL"; tail -50 lhr.log; exit 1; }
 
           echo "Discovered tunnel: $TUNNEL"
           echo "Verifying public tunnel reachability before publishing status..."
